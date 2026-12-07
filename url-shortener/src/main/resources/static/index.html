@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>URL Shortener</title>
+    <style>
+        body{font:16px system-ui;background:#f1f5f9;color:#172033;margin:0}main{max-width:640px;margin:10vh auto;padding:32px;background:white;border-radius:16px}input,button{font:inherit;padding:12px;box-sizing:border-box}input{width:100%;margin:12px 0}button{background:#173d79;color:white;border:0;border-radius:6px;cursor:pointer}#result{overflow-wrap:anywhere;margin-top:24px}small{color:#526078}
+    </style>
+</head>
+<body>
+<main><h1>URL Shortener</h1>
+    <p>Create a short link and test the redirect.</p>
+    <form id="form"><label for="url">Original URL</label><input id="url" type="url" required
+                                                                placeholder="https://example.com/products/mobile">
+        <button>Shorten URL</button>
+    </form>
+    <div id="result" aria-live="polite"></div>
+    <p><small>Local learning project · Spring Boot + H2 + Base62</small></p></main>
+<script>
+    document.getElementById('form').addEventListener('submit',async e=>{e.preventDefault();const out=document.getElementById('result');out.textContent='Creating…';try{const r=await fetch('/api/v1/shorten',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({longUrl:document.getElementById('url').value})});const data=await r.json();if(!r.ok)throw Error(data.message||'Request failed');const a=document.createElement('a');a.href=data.shortUrl;a.textContent=data.shortUrl;a.target='_blank';a.rel='noopener noreferrer';out.replaceChildren(a);}catch(err){out.textContent=err.message;}});
+</script>
+</body>
+</html>
