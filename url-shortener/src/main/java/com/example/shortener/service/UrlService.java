@@ -9,6 +9,15 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Duration;
+
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.dao.DataAccessException;
+import org.springframework.beans.factory.annotation.Value;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.net.URI;
 
 @Service
@@ -17,11 +26,22 @@ public class UrlService {
     private final Base62Encoder encoder;
     private final String baseUrl;
 
+    private static final Logger log =
+            LoggerFactory.getLogger(UrlService.class);
+
+    private static final String CACHE_PREFIX = "url:";
+
+    private final StringRedisTemplate redisTemplate;
+
+    @Value("${url.shortener.cache-ttl-hours:24}")
+    private long cacheTtlHours;
+
     public UrlService(UrlRepository repository, Base62Encoder encoder,
-                      @Value("${url.shortener.base-url}") String baseUrl) {
+                      @Value("${url.shortener.base-url}") String baseUrl, StringRedisTemplate redisTemplate) {
         this.repository = repository;
         this.encoder = encoder;
         this.baseUrl = baseUrl.replaceAll("/+$", "") + "/";
+        this.redisTemplate = redisTemplate;
     }
 
     @Transactional
@@ -40,11 +60,61 @@ public class UrlService {
 
     @Transactional(readOnly = true)
     public String getOriginalUrl(String shortKey) {
-        // The reverse lookup uses the stored key, not Base62 decoding.
-        return repository.findByShortKey(shortKey)
+
+        // Step 1: Generate Redis cache key
+        String cacheKey = CACHE_PREFIX + shortKey;
+
+        // Step 2: Check Redis cache
+        try {
+
+            String cachedUrl = redisTemplate
+                    .opsForValue()
+                    .get(cacheKey);
+
+            // Step 3: Cache Hit
+            if (cachedUrl != null) {
+
+                log.info("CACHE HIT: {}", cacheKey);
+
+                return cachedUrl;
+            }
+
+            log.info("CACHE MISS: {}", cacheKey);
+
+        } catch (DataAccessException ex) {
+
+            log.warn("Redis unavailable. Falling back to MySQL");
+        }
+
+        // Step 4: Retrieve original URL from MySQL
+        String originalUrl = repository
+                .findByShortKey(shortKey)
                 .map(UrlMapping::getOriginalUrl)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Short URL not found"));
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Short URL not found"
+                ));
+
+        // Step 5: Store mapping in Redis
+        try {
+
+            redisTemplate.opsForValue().set(
+                    cacheKey,
+                    originalUrl,
+                    Duration.ofHours(cacheTtlHours)
+            );
+
+            log.info("CACHE UPDATED: {}", cacheKey);
+
+        } catch (DataAccessException ex) {
+
+            log.warn("Unable to update Redis cache");
+        }
+
+        // Step 6: Return original URL
+        return originalUrl;
     }
+
 
     private void validate(String url) {
         try {
